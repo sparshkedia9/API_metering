@@ -34,21 +34,26 @@ understanding, not just finished code.
 ### Workflow for every task
 1. Explain the task and concepts → 2. List files to create/modify → 3. Wait for
 approval → 4. Implement → 5. Explain the code section by section → 6. Explain how
-to test → 7. Guide Postman testing for any endpoint → 8. Check for errors →
+to test → 7. Show how to try any endpoint in Swagger UI → 8. Check for errors →
 9. Summarize what was learned and what comes next.
 
-### Postman is mandatory for every endpoint
+### Explaining and testing endpoints
 For each new or changed endpoint, explain: purpose, HTTP method and URL, body,
-headers and parameters, exact Postman steps, expected response and status code,
-and possible error responses. The owner tests it themselves — never just claim
-an endpoint works. Explain HTTP concepts (methods, status codes, headers, Bearer
-tokens, JSON) as they become relevant.
+headers and parameters, expected response and status code, and possible error
+responses. Explain HTTP concepts (methods, status codes, headers, Bearer tokens,
+JSON) as they become relevant.
+
+**Do not use or mention Postman.** The owner decided (2026-12-02) not to learn it.
+For hands-on testing, use FastAPI's built-in **Swagger UI at `/docs`**
+("Try it out" → "Execute"; the 🔓 Authorize button has separate `JWT` and
+`APIKey` boxes). Agents verify endpoints themselves with scripts (see
+"Verifying changes"), but report results honestly; never just claim it works.
 
 ## Tech stack
 
 Python 3.13 · FastAPI · PostgreSQL 18 · SQLAlchemy 2.x (**synchronous**) ·
 Pydantic v2 · JWT · Redis (rate limiting, later phase) · HTML/CSS/JS frontend
-(later phase) · Postman · Git/GitHub · Docker (later phase).
+(later phase) · Swagger UI (`/docs`) for manual testing · Git/GitHub · Docker (later phase).
 
 Approved packages so far (see `requirements.txt`): `fastapi`, `uvicorn`,
 `SQLAlchemy`, `psycopg2-binary`, `pydantic`, `pydantic-settings`,
@@ -62,10 +67,10 @@ app/
 ├── config.py        # Settings (pydantic-settings) loaded from .env
 ├── database.py      # engine, SessionLocal, Base, get_db() dependency
 ├── security.py      # password hashing, JWT create/decode, generate_api_key, hash_api_key
-├── dependencies.py  # get_current_user (JWT guard for protected endpoints)
+├── dependencies.py  # get_current_user (JWT guard), get_current_api_key (API key guard)
 ├── models/          # user.py, api_key.py; every model must be imported in models/__init__.py
 ├── schemas/         # user.py, api_key.py (Pydantic request/response schemas)
-└── routers/         # health.py, auth.py, api_keys.py (one router per feature area)
+└── routers/         # health.py, auth.py, api_keys.py, products.py (one router per feature area)
 ```
 
 ## Commands (Windows, PowerShell, run from the project root)
@@ -91,6 +96,8 @@ uvicorn app.main:app --reload                # run the server (NOT "main:app")
 | GET | `/api/keys` | Bearer JWT | 200 (list, newest first) | 401 |
 | GET | `/api/keys/{key_id}` | Bearer JWT | 200 | 401, 403, 404, 422 |
 | DELETE | `/api/keys/{key_id}` | Bearer JWT | 200 (soft revoke, idempotent) | 401, 403, 404, 422 |
+| GET | `/api/v1/products` | Bearer API key | 200 (list) | 401, 403 |
+| GET | `/api/v1/products/{product_id}` | Bearer API key | 200 | 401, 403, 404, 422 |
 
 ## Coding conventions
 
@@ -102,7 +109,12 @@ uvicorn app.main:app --reload                # run the server (NOT "main:app")
 - **`create_all` only creates missing tables** — it never alters existing ones.
   Changing an existing table needs a migration tool (Alembic — requires approval first).
 - **Routers** use a feature prefix (e.g. `/auth`) and are included in `main.py` with `prefix="/api"`.
-- **Protected endpoints** use `current_user: User = Depends(get_current_user)`.
+- **JWT-protected endpoints** (account/key management) use
+  `current_user: User = Depends(get_current_user)`.
+- **API-key-protected endpoints** (the public `/api/v1/...` API) use
+  `api_key: ApiKey = Depends(get_current_api_key)`; the owner is `api_key.user`.
+- The two `HTTPBearer` instances have different `scheme_name`s (`JWT`, `APIKey`) so Swagger
+  shows separate Authorize boxes. Keep it that way for any new bearer scheme.
 - **Emails are lowercased** before storing and before lookup.
 - **Ownership:** never return or change another user's resources. Owner's choice for
   API keys: **404** if the key ID doesn't exist, **403** if it exists but belongs to
@@ -142,11 +154,14 @@ uvicorn app.main:app --reload                # run the server (NOT "main:app")
 | 1 | Project setup, FastAPI, PostgreSQL, SQLAlchemy, `/api/health` | ✅ Done |
 | 2 | User model, schemas, Argon2 hashing, register/login, JWT, `/api/auth/me` | ✅ Done |
 | 3 | API key management (create, list, view, revoke; SHA-256 hashes; ownership) | ✅ Done |
-| 4 | API key validation (`X-API-Key`), protected APIs, request tracking | Not started |
-| 5 | Monthly quotas, Redis rate limiting (429) | Not started |
-| 6 | Usage statistics and analytics | Not started |
-| 7 | Frontend dashboard (HTML/CSS/JS) | Not started |
-| 8 | Testing (pytest), Docker, deployment | Not started |
+| 4 | Protected APIs (`/api/v1/products`) + API key authentication (`Authorization: Bearer amk_...`) | ✅ Done |
+| 5 | Usage metering: record every API request (moved here from Phase 4) | Not started |
+| 6 | Monthly quotas, Redis rate limiting (429) | Not started |
+| 7 | Usage statistics and analytics | Not started |
+| 8 | Frontend dashboard (HTML/CSS/JS) | Not started |
+| 9 | Testing (pytest), Docker, deployment | Not started |
+
+(The exact scope and split of phases 5+ is confirmed with the owner at the start of each phase.)
 
 ### Phase 3 design (implemented)
 - `api_keys` table: `id`, `user_id` (FK → users.id, `ondelete="CASCADE"`, indexed), `name`,
@@ -162,3 +177,16 @@ uvicorn app.main:app --reload                # run the server (NOT "main:app")
 - Ownership check lives in one helper, `get_owned_key()` in `app/routers/api_keys.py`.
 - Features 3.1–3.7 all done: model + relationship → key generation/hashing → schemas →
   create → list/view → revoke → two-user ownership test.
+
+### Phase 4 design (implemented)
+- API keys are sent as `Authorization: Bearer amk_...` (owner's choice; same header as the JWT,
+  but `/api/v1/...` only accepts API keys and the JWT endpoints only accept JWTs).
+- Sample products: a hard-coded Python list `PRODUCTS` in `app/routers/products.py`
+  (fields: id, name, description, price, category, in_stock). No products table.
+- Dependency `get_current_api_key` (in `app/dependencies.py`) returns the `ApiKey`
+  (owner via `api_key.user`): missing → 401 "API key missing"; unknown hash → 401
+  "Invalid API key"; revoked → 401 "API key has been revoked"; owner disabled → 403.
+- The API key is checked before the product lookup (invalid key + missing product → 401, not 404).
+- Features 4.1–4.4 all done: product schema/data/endpoints → `get_current_api_key`
+  dependency → endpoints protected → separate `JWT` / `APIKey` schemes in Swagger.
+- Not in Phase 4: usage metering, `last_used_at`, Redis, quotas.
