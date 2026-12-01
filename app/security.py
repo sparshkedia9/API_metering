@@ -2,8 +2,11 @@
 Security helper functions:
   - password hashing (Argon2id)
   - JWT access token creation and verification
+  - API key generation and hashing (SHA-256)
 """
 
+import hashlib
+import secrets
 from datetime import datetime, timedelta, timezone
 
 import jwt
@@ -69,3 +72,33 @@ def decode_access_token(token: str) -> int | None:
         return int(payload["sub"])
     except ValueError:
         return None
+
+
+# ---------------------------------------------------------------------------
+# API keys
+# ---------------------------------------------------------------------------
+
+# Every key starts with this, so humans (and secret scanners) can recognise it
+API_KEY_PREFIX = "amk_"  # "API Metering Key"
+
+
+def generate_api_key() -> str:
+    """
+    Create a new random API key, e.g. "amk_Xy7kP2_mQ9vLr4TzB8nWc1sHd6fJ0aEuYoKi3gV5xR".
+
+    secrets.token_urlsafe(32) uses the operating system's cryptographically
+    secure random generator: 32 random bytes = 256 bits, encoded with URL-safe
+    characters only (A-Z a-z 0-9 - _). Never use the "random" module for this.
+    """
+    return API_KEY_PREFIX + secrets.token_urlsafe(32)
+
+
+def hash_api_key(api_key: str) -> str:
+    """
+    Return the SHA-256 hash of an API key as 64 hex characters.
+
+    Unlike passwords (Argon2, salted), API keys use a fast hash WITHOUT a salt:
+    the key is already 256 random bits, so it can't be brute-forced, and the
+    same key always gives the same hash, which lets us find a key by its hash.
+    """
+    return hashlib.sha256(api_key.encode("utf-8")).hexdigest()

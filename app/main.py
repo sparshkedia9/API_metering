@@ -10,7 +10,7 @@ from fastapi import FastAPI
 from app import models  # noqa: F401  (imported so all models register with Base)
 from app.config import settings
 from app.database import Base, engine
-from app.routers import auth, health
+from app.routers import api_keys, auth, health
 
 # Create any tables that don't exist yet (e.g. "users").
 # Note: this does NOT modify tables that already exist.
@@ -23,3 +23,4 @@ app = FastAPI(title=settings.app_name)
 # becomes "/api/health".
 app.include_router(health.router, prefix="/api")
 app.include_router(auth.router, prefix="/api")
+app.include_router(api_keys.router, prefix="/api")

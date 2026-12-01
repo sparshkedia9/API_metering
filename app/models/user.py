@@ -6,11 +6,16 @@ Each User object represents one row in that table.
 """
 
 from datetime import datetime
+from typing import TYPE_CHECKING
 
 from sqlalchemy import Boolean, DateTime, String, func
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
+
+# Only imported for type hints, to avoid a circular import with api_key.py
+if TYPE_CHECKING:
+    from app.models.api_key import ApiKey
 
 
 class User(Base):
@@ -33,4 +38,14 @@ class User(Base):
     # server_default=func.now() -> PostgreSQL fills in the current time on INSERT
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    # RELATIONSHIP (Python side only, NOT a database column):
+    # user.api_keys gives a list of this user's ApiKey objects.
+    # cascade + passive_deletes -> when a user is deleted, let PostgreSQL's
+    # ON DELETE CASCADE remove their keys (no orphan keys are left behind).
+    api_keys: Mapped[list["ApiKey"]] = relationship(
+        back_populates="user",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
     )
